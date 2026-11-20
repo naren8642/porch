@@ -6,7 +6,7 @@ A private one-to-one video call in the browser. No accounts, no install, no serv
 
 - **Media** — WebRTC, browser to browser. Audio and video never touch a server; they go directly between the two machines and are encrypted end to end by the protocol.
 - **Signaling** — the free public [PeerJS](https://peerjs.com) broker relays the connection handshake (SDP offers, ICE candidates). It sees who is connecting, not what you say.
-- **NAT traversal** — Google's public STUN first, then a TURN relay as fallback. STUN alone finds a direct path only when both routers cooperate; behind a symmetric NAT, a VPN, or a corporate firewall there is no direct path at all, and without a relay the call negotiates successfully and then carries no media. The relay is Metered's free [Open Relay](https://www.metered.ca/tools/openrelay/) — best-effort and rate-limited. If you use this regularly, get your own free TURN key and replace the three `turn:` entries at the top of the `<script>` in `index.html`. Relayed media is still end-to-end encrypted; the relay forwards ciphertext.
+- **NAT traversal** — Google's public STUN servers only; there is currently no TURN relay. STUN finds a direct path when both routers cooperate, which covers most home-to-home calls. Behind a symmetric NAT, a VPN, a corporate firewall, or some mobile carriers there is no direct path at all, and without a relay the call negotiates successfully and then carries no media. See *No relay* under Known rough edges.
 
 Whoever opens the room first claims the "host" ID on the broker. The second person's registration is rejected as a duplicate, which is the signal to flip to "guest" and dial the host. The guest re-dials every four seconds until answered, so it doesn't matter who arrives first.
 
@@ -53,7 +53,7 @@ The room code lives in the URL fragment (`#abc12xyz`), which never leaves the br
 
 **The public broker.** PeerJS's free cloud broker is a shared service with no uptime guarantee. If calls suddenly stop connecting and everything else looks fine, that's the first suspect. Running your own is about 40 lines of Node (`peer` npm package) on Fly.io or a small VPS, and you'd then pass `{ host, port, path, secure: true }` into the `new Peer()` options.
 
-**No TURN.** By design. If you ever need it to work from an office, a hotel, or over a VPN, sign up for a free TURN account (Metered's Open Relay gives 20 GB/month, enough for roughly 20 hours of relayed calling) and add the servers to the `ICE` object at the top of the script in `index.html`. The commented-out line shows the shape.
+**No relay.** Porch used Metered's shared Open Relay as a TURN fallback until November 2026, when it stopped working: `openrelay.metered.ca` now resolves to `192.0.2.1`, an unroutable documentation address, from every public resolver, and no TURN request to it gets an answer. The entries were removed. Calls that need a relay (office or hotel Wi-Fi, VPNs, some mobile carriers) will connect and then show black video with no sound. To fix that, get your own TURN service — for example Cloudflare's TURN (credentials minted by a small Worker so the API key stays secret) or a personal Metered account — and add its entries to the `ICE` object at the top of the script in `index.html`. The comment above it shows the shape. Relayed media stays end-to-end encrypted; the relay forwards ciphertext.
 
 **Safari.** Works, but it re-asks for camera permission more often than Chrome and is stricter about autoplay. The `playsinline` attributes and the `play()` nudge in the stream handler are there for it.
 

@@ -305,17 +305,17 @@
   // ---------------------------------------------------------------------
   // STUN gets a direct path when both NATs cooperate. When they don't —
   // symmetric NAT, a VPN, a locked-down network — there is no direct path
-  // at all and the call needs a TURN relay to carry the media. These are
-  // Metered's free Open Relay credentials: fine for occasional calls,
-  // rate-limited and best-effort. For anything you depend on, get your own
-  // free TURN key at metered.ca (or Twilio) and swap the three entries.
+  // at all and the call needs a TURN relay to carry the media. There is no
+  // relay configured right now: Metered retired the shared Open Relay
+  // service (openrelay.metered.ca resolves to an unroutable address as of
+  // 2026-11), so those entries were removed. Until a relay is added, calls
+  // that can't find a direct path connect and then carry no media. To add
+  // one, put your own TURN server's entries after the STUN lines, e.g.:
+  //   { urls: "turn:YOUR-TURN-HOST:443?transport=tcp", username: "…", credential: "…" }
   var ICE = {
     iceServers: [
       { urls: "stun:stun.l.google.com:19302" },
-      { urls: "stun:stun1.l.google.com:19302" },
-      { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
-      { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
-      { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" }
+      { urls: "stun:stun1.l.google.com:19302" }
     ]
   };
 
@@ -331,6 +331,7 @@
   var localStream = null;
   var peer = null;
   var call = null;
+  var callIsOutgoing = false; // did we dial `call`, or answer it?
   var role = null;            // "host" | "guest"
   var room = null;
   var dialTimer = null;
@@ -395,6 +396,11 @@
     ].join("\n");
   }
   setInterval(refreshDiag, 1000);
+
+  // If the picture starts on its own, the tap prompt has nothing left to do.
+  el.remote.addEventListener("playing", function () {
+    el.tapToPlay.classList.remove("show");
+  });
 
   el.tapToPlay.addEventListener("click", function () {
     el.tapToPlay.classList.remove("show");
@@ -571,15 +577,29 @@
     peer.on("disconnected", function () { if (peer && !peer.destroyed) peer.reconnect(); });
   }
 
-  // Now that both sides dial, the two can cross on the wire. Whichever call
-  // is already carrying media wins; a stray second one is refused rather
-  // than allowed to supersede it.
+  // Now that both sides dial, the two can cross on the wire. A call that is
+  // already carrying media always wins. Otherwise both sides must agree on
+  // which of two crossing calls survives, and the rule is: the guest's call.
+  // Before this rule each side dropped its own call to answer the other's —
+  // which killed exactly the call the other side had just answered — so both
+  // saw "the other person left", both re-dialled two seconds later, crossed
+  // again, and looped until the timing happened to drift apart.
   function answerIncoming(incoming) {
     if (connected && call && call !== incoming) {
       try { incoming.close(); } catch (e) {}
       return;
     }
-    if (call && call !== incoming) { try { call.close(); } catch (e) {} }
+    if (role === "guest" && call && call !== incoming && callIsOutgoing &&
+        Date.now() - attemptAt < ATTEMPT_GRACE_MS) {
+      try { incoming.close(); } catch (e) {}   // the host will take ours
+      return;
+    }
+    if (call && call !== incoming) {
+      var dropped = call;
+      call = null;                            // so its close isn't "they left"
+      try { dropped.close(); } catch (e) {}
+    }
+    callIsOutgoing = false;
     incoming.answer(localStream);
     wireCall(incoming);
   }
@@ -605,7 +625,7 @@
     setStatus("Reopening the room…");
     clearInterval(dialTimer);
     dialTimer = null;
-    if (call) { try { call.close(); } catch (e) {} call = null; }
+    if (call) { var old = call; call = null; try { old.close(); } catch (e) {} }
     if (peer) { try { peer.destroy(); } catch (e) {} }
     role = null;
     misses = 0;
@@ -635,7 +655,7 @@
 
     attemptAt = Date.now();
     var outgoing = peer.call(otherSeat(), localStream);
-    if (outgoing) wireCall(outgoing);
+    if (outgoing) { callIsOutgoing = true; wireCall(outgoing); }
   }
 
   function wireCall(mediaConn) {
@@ -644,16 +664,30 @@
     haveRemoteStream = false;
     iceLive = false;
 
+    // PeerJS fires "stream" once per track (audio, then video) with the same
+    // stream. Re-assigning srcObject the second time aborted the play() from
+    // the first, and that AbortError was mistaken for an autoplay block —
+    // putting "Tap to start the video" over a call that hadn't connected yet.
+    // So: attach once, and only try to play once the call is actually live.
     mediaConn.on("stream", function (remoteStream) {
       if (mediaConn !== call) return;          // a superseded attempt
       haveRemoteStream = true;
-      el.remote.srcObject = remoteStream;
-      setStatus("Negotiating…");
-      playRemote();
+      if (el.remote.srcObject !== remoteStream) el.remote.srcObject = remoteStream;
+      if (!connected) setStatus("Negotiating…");
       maybeLive();
     });
 
-    mediaConn.on("close", function () { if (mediaConn === call) onPeerGone(); });
+    mediaConn.on("close", function () {
+      if (mediaConn !== call) return;
+      if (connected) { onPeerGone(); return; }
+      // An attempt that never connected just ended — the other side refused
+      // a crossing call, or gave up on a slow one. Nobody "left"; keep dialling.
+      call = null;
+      haveRemoteStream = false;
+      iceLive = false;
+      attemptAt = 0;
+      if (!dialTimer) startDialLoop();
+    });
     mediaConn.on("error", function () {
       if (mediaConn === call && !connected) setStatus("Trouble connecting — retrying", "bad");
     });
@@ -722,9 +756,12 @@
   function playRemote() {
     var p = el.remote.play();
     if (p && p.catch) {
-      p.catch(function () {
+      p.catch(function (err) {
+        // Only a real autoplay refusal needs a tap. AbortError just means a
+        // newer stream replaced this one, and its own play() takes over.
+        if (!err || err.name !== "NotAllowedError") return;
         setTimeout(function () {
-          if (el.remote.paused || el.remote.readyState < 3) {
+          if (connected && el.remote.paused) {
             el.tapToPlay.classList.add("show");
           }
         }, 800);
