@@ -47,6 +47,8 @@ Optional. Both hosts let you point a domain at the deployment from their dashboa
 
 The room code lives in the URL fragment (`#abc12xyz`), which never leaves the browser — it isn't sent to the web server in the HTTP request. Anyone with the link can join, so treat the link as the password. Codes are 8 random characters from a 31-letter alphabet, about 40 bits, which is far beyond guessable for casual use.
 
+Rooms aren't stored anywhere, so a link works as long as you keep it: save one as a bookmark or home-screen icon and the same two people can meet there every time. Hanging up keeps the code and returns to that room's "Join the call" screen. For a permanent link, use a longer random code (letters and digits only — PeerJS rejects spaces and most symbols), since a memorable one like `#mom` is guessable by anyone on the shared broker.
+
 ## Known rough edges
 
 **Refreshing as the host.** If the host reloads the page, the broker may still be holding the old host ID for a few seconds. The reloaded tab sees the ID as taken, becomes a guest, and dials a host that no longer exists. Wait about 10 seconds and reload again, or have both people reload.

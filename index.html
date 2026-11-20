@@ -827,7 +827,8 @@
     if (call) { try { call.close(); } catch (e) {} }
     if (peer) { try { peer.destroy(); } catch (e) {} }
     if (localStream) localStream.getTracks().forEach(function (t) { t.stop(); });
-    location.hash = "";
+    // Keep the room code: the page comes back as "Join the call" in the same
+    // room, so a saved link works as a permanent meeting place for two.
     location.reload();
   }
 
