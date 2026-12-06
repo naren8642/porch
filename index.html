@@ -117,7 +117,7 @@
   #local {
     position: absolute;
     right: 16px;
-    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     width: 28vw;
     max-width: 180px;
     aspect-ratio: 3 / 4;
@@ -176,35 +176,44 @@
     flex: none;
   }
   #status.live .dot { background: var(--live); }
+  /* A live call is self-evident from the picture; the pill only speaks up
+     while connecting or when something is wrong. */
+  #status.live { display: none; }
   #status.bad .dot { background: var(--danger); }
 
+  /* Controls sit in a slim column on the left edge, away from faces and the
+     self-view, and fade out a few seconds into a call. Any tap, mouse move or
+     key brings them back. A muted mic or a camera that's off stays visible so
+     you always know. */
   #controls {
     position: absolute;
-    left: 50%;
-    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-    transform: translateX(-50%);
+    left: calc(14px + env(safe-area-inset-left, 0px));
+    top: 50%;
+    transform: translateY(-50%);
     display: flex;
-    gap: 10px;
-    background: rgba(26,28,33,0.85);
-    backdrop-filter: blur(8px);
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    padding: 8px;
+    flex-direction: column;
+    gap: 12px;
+    z-index: 2;
   }
   .ctl {
-    width: 52px; height: 52px;
+    width: 42px; height: 42px;
     border-radius: 50%;
     border: none;
-    background: var(--surface-hi);
+    background: rgba(14,15,18,0.38);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    color: rgba(232,230,225,0.92);
     display: grid;
     place-items: center;
-    transition: background 120ms ease;
+    transition: background 120ms ease, opacity 400ms ease;
   }
-  .ctl:hover { background: #30343d; }
-  .ctl.off { background: var(--ink); color: var(--stage); }
-  .ctl.hangup { background: var(--danger); color: #fff; }
-  .ctl.hangup:hover { background: #ee6a6a; }
-  .ctl svg { width: 22px; height: 22px; fill: currentColor; }
+  .ctl:hover { background: rgba(14,15,18,0.6); }
+  .ctl.off { background: rgba(232,230,225,0.9); color: var(--stage); }
+  .ctl.hangup { background: rgba(224,82,82,0.82); color: #fff; margin-top: 8px; }
+  .ctl.hangup:hover { background: var(--danger); }
+  .ctl svg { width: 19px; height: 19px; fill: currentColor; }
+  #controls.idle .ctl:not(.off) { opacity: 0; pointer-events: none; }
+  #controls.idle:focus-within .ctl { opacity: 1; pointer-events: auto; }
 
   #tapToPlay {
     position: absolute;
@@ -222,7 +231,7 @@
 
   .toast {
     position: absolute;
-    bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(24px + env(safe-area-inset-bottom, 0px));
     left: 50%;
     transform: translateX(-50%);
     background: var(--ink);
@@ -368,6 +377,7 @@
     micBtn: document.getElementById("micBtn"),
     camBtn: document.getElementById("camBtn"),
     endBtn: document.getElementById("endBtn"),
+    controls: document.getElementById("controls"),
     toast: document.getElementById("toast"),
     diag: document.getElementById("diag"),
     tapToPlay: document.getElementById("tapToPlay")
@@ -396,6 +406,19 @@
     ].join("\n");
   }
   setInterval(refreshDiag, 1000);
+
+  // Fade the controls once a call has been quiet for a few seconds.
+  var idleTimer = null;
+  function wakeControls() {
+    el.controls.classList.remove("idle");
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(function () {
+      if (connected) el.controls.classList.add("idle");
+    }, 3500);
+  }
+  ["pointermove", "pointerdown", "keydown"].forEach(function (ev) {
+    document.addEventListener(ev, wakeControls, { passive: true });
+  });
 
   // If the picture starts on its own, the tap prompt has nothing left to do.
   el.remote.addEventListener("playing", function () {
@@ -746,6 +769,8 @@
     el.remote.classList.remove("idle");
     el.waiting.classList.add("hide");
     setStatus("Connected", "live");
+    el.diag.hidden = true;
+    wakeControls();
     playRemote();
   }
 
@@ -776,6 +801,7 @@
     call = null;
     el.remote.srcObject = null;
     el.remote.classList.add("idle");
+    el.controls.classList.remove("idle");
     waitingForPeer("The other person left — waiting for them to come back…");
     setStatus("The other person left");
     attemptAt = 0; startDialLoop();
